@@ -258,4 +258,169 @@ class BeatSaberTest {
             assertNull(auth)
         }
     }
+
+    @Test fun newSortsHandleAscendingDescendingAndMissingValuesLast() {
+        fun make(key: String, song: String, extra: JSONObject.() -> Unit) =
+            BeatScore(key, "board-$key", song, "a".repeat(40), "Standard", "ExpertPlus", 92.0, 1794500000L,
+                point().put("key", key).put("leaderboard_id", "board-$key").put("song_name", song)
+                    .put("score_id", key.hashCode().toLong().coerceAtLeast(1L)).apply(extra))
+
+        val alpha = make("alpha", "alpha") {
+            put("missed_notes", 1).put("bad_cuts", 0).put("bomb_cuts", 0).put("walls_hit", 0)
+            put("max_combo", 500).put("accuracy_gain", 1.5).put("pp_gain", 10.0)
+            put("duration", 120.0).put("nps", 4.0)
+        }
+        val zeta = make("zeta", "Zeta") {
+            put("missed_notes", 3).put("bad_cuts", 2).put("bomb_cuts", 1).put("walls_hit", 0)
+            put("max_combo", 150).put("accuracy_gain", -0.5).put("pp_gain", -2.0)
+            put("duration", 240.0).put("nps", 8.5)
+        }
+        val missing = make("missing", "   ") {
+            put("missed_notes", JSONObject.NULL).put("bad_cuts", JSONObject.NULL)
+            put("bomb_cuts", JSONObject.NULL).put("walls_hit", JSONObject.NULL)
+            put("max_combo", JSONObject.NULL).put("accuracy_gain", JSONObject.NULL)
+            put("pp_gain", JSONObject.NULL).put("duration", JSONObject.NULL).put("nps", JSONObject.NULL)
+        }
+        val items = listOf(missing, zeta, alpha)
+
+        assertEquals(listOf("alpha", "zeta", "missing"), sortBeatScores(items, "title", true).map { it.key })
+        assertEquals(listOf("zeta", "alpha", "missing"), sortBeatScores(items, "title", false).map { it.key })
+
+        assertEquals(listOf("alpha", "zeta", "missing"), sortBeatScores(items, "mistakes", true).map { it.key })
+        assertEquals(listOf("zeta", "alpha", "missing"), sortBeatScores(items, "mistakes", false).map { it.key })
+
+        assertEquals(listOf("zeta", "alpha", "missing"), sortBeatScores(items, "max_combo", true).map { it.key })
+        assertEquals(listOf("alpha", "zeta", "missing"), sortBeatScores(items, "max_combo", false).map { it.key })
+
+        assertEquals(listOf("zeta", "alpha", "missing"), sortBeatScores(items, "accuracy_gain", true).map { it.key })
+        assertEquals(listOf("alpha", "zeta", "missing"), sortBeatScores(items, "accuracy_gain", false).map { it.key })
+
+        assertEquals(listOf("zeta", "alpha", "missing"), sortBeatScores(items, "pp_gain", true).map { it.key })
+        assertEquals(listOf("alpha", "zeta", "missing"), sortBeatScores(items, "pp_gain", false).map { it.key })
+
+        assertEquals(listOf("alpha", "zeta", "missing"), sortBeatScores(items, "duration", true).map { it.key })
+        assertEquals(listOf("zeta", "alpha", "missing"), sortBeatScores(items, "duration", false).map { it.key })
+
+        assertEquals(listOf("alpha", "zeta", "missing"), sortBeatScores(items, "nps", true).map { it.key })
+        assertEquals(listOf("zeta", "alpha", "missing"), sortBeatScores(items, "nps", false).map { it.key })
+    }
+
+    @Test fun recentModeShowsSummaryOverlapDetailsAndRecentOnlySorts() {
+        val now = 1_800_000_000L
+        val rankedBoard = point().put("key", "shared-board").put("leaderboard_id", "shared-board")
+            .put("song_name", "Shared Song").put("timestamp", now - 5L * 86_400L)
+        val recentShared = point().put("key", "101").put("score_id", 101L).put("leaderboard_id", "shared-board")
+            .put("song_name", "Shared Song").put("timestamp", now - 3L * 86_400L)
+            .put("missed_notes", 1).put("bad_cuts", 1).put("bomb_cuts", 0).put("walls_hit", 0)
+            .put("max_combo", 420).put("pauses", 2).put("left_cut", 108.5).put("right_cut", 110.2)
+            .put("accuracy_gain", 0.45).put("pp_gain", 3.2)
+        val recentOnly = point().put("key", "102").put("score_id", 102L).put("leaderboard_id", "unranked-board")
+            .put("song_name", "Unranked Song").put("timestamp", now - 10L * 86_400L)
+            .put("full_combo", true).put("missed_notes", 0).put("bad_cuts", 0).put("bomb_cuts", 0).put("walls_hit", 0)
+            .put("pauses", 0)
+        val snap = BeatSnapshot.decode(
+            snapshot().put("fetched_at", now - 120L)
+                .put("graph", JSONArray().put(rankedBoard))
+                .put("scores", JSONArray().put(recentShared).put(recentOnly))
+                .put("total_scores", 50)
+        )
+        val summary = summarizeRecentPlays(snap)
+        assertEquals(2, summary.count)
+        assertEquals(50, summary.totalRetained)
+        assertEquals(1, summary.rankedOverlapCount)
+        assertEquals(now - 10L * 86_400L, summary.oldestTimestamp)
+
+        compose.setContent {
+            ChipsTheme {
+                BeatSaberScreen(BeatSaberState(playerId = "player1", snapshot = snap), {}, {}, {}, {}, {}, {}, nowSeconds = { now })
+            }
+        }
+        awaitChart()
+        // Recent-only sort option is hidden in Ranked mode.
+        compose.onNodeWithTag("beat-sort-menu").performScrollTo().performClick()
+        compose.onNodeWithTag("beat-sort-mistakes").assertDoesNotExist()
+        compose.onNodeWithTag("beat-sort-title").assertExists()
+        compose.onNodeWithTag("beat-sort-direction").performClick()
+
+        // Switch to Recent mode.
+        compose.onNodeWithTag("beat-saber-screen").performScrollToNode(hasTestTag("beat-mode-recent"))
+        compose.onNodeWithTag("beat-mode-recent").performClick()
+        compose.waitUntil(5000) { compose.onAllNodesWithTag("beat-recent-summary").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Recent: last 2 plays of 50 retained", substring = true).assertIsDisplayed()
+        compose.onNodeWithTag("beat-recent-overlap").assertTextEquals("1 of 2 recent plays are also ranked")
+
+        // Recent cards show relative age and recent-only details.
+        compose.onNodeWithTag("beat-saber-screen").performScrollToNode(hasTestTag("beat-score-101"))
+        compose.onNodeWithTag("beat-score-101").assert(hasText("3d ago", substring = true))
+        compose.onNodeWithTag("beat-score-101").assert(hasText("2 mistakes · Combo 420 · 2 pauses", substring = true))
+        compose.onNodeWithTag("beat-score-101").assert(hasText("Cut 108.5/110.2 · Δ +0.45pp% +3.2 PP", substring = true))
+
+        // Recent-only sort option appears in Recent mode.
+        compose.onNodeWithTag("beat-sort-menu").performScrollTo().performClick()
+        compose.onNodeWithTag("beat-sort-mistakes").assertExists()
+    }
+
+    @Test fun refreshCooldownDisablesButtonCountsDownAndReenables() {
+        val fetched = 1_800_000_000L
+        val clock = java.util.concurrent.atomic.AtomicLong(fetched + 18L)
+        val snap = BeatSnapshot.decode(snapshot().put("fetched_at", fetched))
+        compose.setContent {
+            ChipsTheme {
+                BeatSaberScreen(BeatSaberState(playerId = "player1", snapshot = snap), {}, {}, {}, {}, {}, {}, nowSeconds = { clock.get() })
+            }
+        }
+        compose.onNodeWithTag("beat-refresh").assertIsNotEnabled()
+        compose.onNodeWithTag("beat-refresh-cooldown").assertTextEquals("Refreshed just now · next in 42s")
+        clock.set(fetched + 60L)
+        compose.waitUntil(3000) { compose.onAllNodesWithTag("beat-refresh-cooldown").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithTag("beat-refresh").assertIsEnabled()
+    }
+
+    @Test fun axisSortAndModeChangesPreserveScrollAndAvoidBlankChart() {
+        val now = 1_800_000_000L
+        val graph = JSONArray()
+        val scores = JSONArray()
+        for (i in 0 until 25) {
+            val g = point().put("key", "g$i").put("leaderboard_id", "b$i").put("song_name", "Ranked $i")
+                .put("timestamp", now - i * 3600L).put("stars", 5.0 + i * 0.2).put("accuracy", 90.0 + (i % 8))
+                .put("pp", 100.0 + i * 10.0)
+            val s = point().put("key", "s$i").put("score_id", 200L + i).put("leaderboard_id", "b$i")
+                .put("song_name", "Recent $i").put("timestamp", now - i * 1800L)
+                .put("stars", 4.5 + i * 0.25).put("accuracy", 88.0 + (i % 10)).put("pp", 90.0 + i * 8.0)
+            graph.put(g); scores.put(s)
+        }
+        val snap = BeatSnapshot.decode(snapshot().put("fetched_at", now - 120L).put("graph", graph).put("scores", scores))
+        compose.setContent {
+            ChipsTheme {
+                BeatSaberScreen(BeatSaberState(playerId = "player1", snapshot = snap), {}, {}, {}, {}, {}, {}, nowSeconds = { now })
+            }
+        }
+        awaitChart()
+        // Change axis: chart stays mounted (never replaced with "Preparing graph…").
+        compose.onNodeWithTag("beat-axis-x").performClick()
+        compose.onNodeWithText("PP", useUnmergedTree = true).performClick()
+        compose.onNodeWithText("Preparing graph…").assertDoesNotExist()
+        compose.onNodeWithTag("beat-scatter").assertExists()
+
+        // Scroll down to song list, change sort, and verify we did not jump back to top.
+        compose.onNodeWithTag("beat-saber-screen").performScrollToNode(hasTestTag("beat-sort-menu"))
+        val sortTopBefore = compose.onNodeWithTag("beat-sort-menu").fetchSemanticsNode().boundsInRoot.top
+        compose.onNodeWithTag("beat-sort-menu").performClick()
+        compose.onNodeWithTag("beat-sort-stars").performClick()
+        compose.waitForIdle()
+        val sortTopAfterSort = compose.onNodeWithTag("beat-sort-menu").fetchSemanticsNode().boundsInRoot.top
+        assertEquals("Sort change jumped scroll position", sortTopBefore, sortTopAfterSort, 24f)
+
+        // Scroll down to card index 5, change sort direction, and verify we stay down in the list (header off-screen).
+        compose.onNodeWithTag("beat-saber-screen").performScrollToNode(hasTestTag("beat-score-g10"))
+        compose.onNodeWithText("Beat Saber").assertDoesNotExist()
+        compose.onNodeWithTag("beat-saber-screen").performScrollToNode(hasTestTag("beat-mode-recent"))
+        val modeTopBefore = compose.onNodeWithTag("beat-mode-recent").fetchSemanticsNode().boundsInRoot.top
+        compose.onNodeWithTag("beat-mode-recent").performClick()
+        compose.waitUntil(5000) { compose.onAllNodesWithTag("beat-recent-summary").fetchSemanticsNodes().isNotEmpty() }
+        val modeTopAfter = compose.onNodeWithTag("beat-mode-recent").fetchSemanticsNode().boundsInRoot.top
+        assertEquals("Mode switch jumped scroll position", modeTopBefore, modeTopAfter, 24f)
+        compose.onNodeWithText("Preparing graph…").assertDoesNotExist()
+        compose.onNodeWithTag("beat-scatter").assertExists()
+    }
 }

@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -39,6 +40,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.hypot
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -69,7 +71,8 @@ fun BeatSaberSummary(state: BeatSaberState, onOpen: () -> Unit) {
 @Composable
 fun BeatSaberScreen(state: BeatSaberState, onBack: () -> Unit, onConnect: (String) -> Unit,
                     onRefresh: () -> Unit, onReload: () -> Unit, onRemove: () -> Unit,
-                    onMap: (BeatScore) -> Unit, onLogSession: (() -> Unit)? = null) {
+                    onMap: (BeatScore) -> Unit, onLogSession: (() -> Unit)? = null,
+                    nowSeconds: () -> Long = { System.currentTimeMillis() / 1000 }) {
     BackHandler(onBack = onBack)
     var player by rememberSaveable { mutableStateOf(state.playerId) }
     LaunchedEffect(state.playerId) { player = state.playerId }
@@ -84,20 +87,45 @@ fun BeatSaberScreen(state: BeatSaberState, onBack: () -> Unit, onConnect: (Strin
     var showProfile by rememberSaveable { mutableStateOf(false) }
     var sortMenu by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    var pendingScroll by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     val snapshot = state.snapshot
+    val currentNowProvider = rememberUpdatedState(nowSeconds)
+    var remainingCooldown by remember(snapshot?.fetchedAt) {
+        mutableLongStateOf(beatRefreshCooldownRemaining(snapshot?.fetchedAt, currentNowProvider.value()))
+    }
+    var ageNowSeconds by remember { mutableLongStateOf(currentNowProvider.value()) }
+    LaunchedEffect(snapshot?.fetchedAt) {
+        while (true) {
+            val now = currentNowProvider.value()
+            ageNowSeconds = now
+            val remaining = beatRefreshCooldownRemaining(snapshot?.fetchedAt, now)
+            remainingCooldown = remaining
+            if (remaining <= 0L) break
+            delay(1000L)
+        }
+    }
     val source = if (graphMode) snapshot?.graph.orEmpty() else snapshot?.scores.orEmpty()
     val songs = rememberBeatPreparation(BeatInput(source), search, sortBy, ascending) {
         prepareBeatSongs(source, search, sortBy, ascending)
     }
+    LaunchedEffect(songs) {
+        val target = pendingScroll ?: return@LaunchedEffect
+        if (songs != null) {
+            val lastIndex = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+            listState.scrollToItem(target.first.coerceAtMost(lastIndex), target.second)
+            pendingScroll = null
+        }
+    }
     val points = songs?.points.orEmpty()
     val selected = songs?.byKey?.get(selectedKey)
-    // Preparation intentionally publishes null while metadata is re-sorted. Keep the
-    // sheet tied to the source identity so enrichment cannot remove/recreate it.
+    // Keep the sheet tied to source identity so enrichment cannot remove/recreate it.
     val detail = remember(BeatInput(source), detailKey) { source.firstOrNull { it.key == detailKey } }
     val ordered = remember(songs, selectedKey) {
         promoteBeatScore(songs?.ordered.orEmpty(), songs?.orderedIndex?.get(selectedKey))
     }
-    LazyColumn(Modifier.fillMaxSize().testTag("beat-saber-screen"), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    val sortOptions = remember(graphMode) { beatSortOptions(!graphMode) }
+    LazyColumn(Modifier.fillMaxSize().testTag("beat-saber-screen"), state = listState, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 TextButton(onClick = onBack, contentPadding = PaddingValues(0.dp)) { Text("← Today") }
@@ -109,7 +137,21 @@ fun BeatSaberScreen(state: BeatSaberState, onBack: () -> Unit, onConnect: (Strin
                     snapshot?.let { Text(it.profile.optString("name", "Player"), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
                 TextButton(onClick = { showProfile = !showProfile }, modifier = Modifier.testTag("beat-profile")) { Text("Profile") }
-                if (snapshot != null) TextButton(onClick = onRefresh, enabled = !state.busy) { Text("Refresh") }
+                if (snapshot != null) {
+                    TextButton(
+                        onClick = onRefresh,
+                        enabled = !state.busy && remainingCooldown == 0L,
+                        modifier = Modifier.testTag("beat-refresh")
+                    ) { Text("Refresh") }
+                }
+            }
+            if (snapshot != null && !state.busy && remainingCooldown > 0L) {
+                Text(
+                    "Refreshed just now · next in ${remainingCooldown}s",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp).testTag("beat-refresh-cooldown")
+                )
             }
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp))
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("beat-error")) }
@@ -140,8 +182,42 @@ fun BeatSaberScreen(state: BeatSaberState, onBack: () -> Unit, onConnect: (Strin
         if (snapshot != null) {
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(graphMode, { graphMode = true; selectedKey = null }, label = { Text("Ranked") })
-                    FilterChip(!graphMode, { graphMode = false; selectedKey = null }, label = { Text("Recent") })
+                    FilterChip(graphMode, {
+                        if (!graphMode) {
+                            pendingScroll = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+                            graphMode = true
+                            selectedKey = null
+                            if (sortBy in recentOnlyBeatSorts) sortBy = "timestamp"
+                        }
+                    }, label = { Text("Ranked") }, modifier = Modifier.testTag("beat-mode-ranked"))
+                    FilterChip(!graphMode, {
+                        if (graphMode) {
+                            pendingScroll = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+                            graphMode = false
+                            selectedKey = null
+                        }
+                    }, label = { Text("Recent") }, modifier = Modifier.testTag("beat-mode-recent"))
+                }
+                if (!graphMode) {
+                    val summary = remember(BeatInput(snapshot.scores), BeatInput(snapshot.graph)) { summarizeRecentPlays(snapshot) }
+                    val summaryLine = if (summary.count == 0) {
+                        "Recent: no plays in this import"
+                    } else buildString {
+                        append("Recent: last ${summary.count} plays")
+                        summary.totalRetained?.takeIf { it > summary.count }?.let { append(" of $it retained") }
+                        summary.oldestTimestamp?.let { append(", since ${date(it)}") }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.padding(bottom = 8.dp).testTag("beat-recent-summary")) {
+                        Text(summaryLine, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (summary.count > 0 && summary.rankedOverlapCount > 0) {
+                            Text(
+                                "${summary.rankedOverlapCount} of ${summary.count} recent plays are also ranked",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("beat-recent-overlap")
+                            )
+                        }
+                    }
                 }
                 Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -163,18 +239,35 @@ fun BeatSaberScreen(state: BeatSaberState, onBack: () -> Unit, onConnect: (Strin
             }
             item {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Songs", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    Text(if (graphMode) "Songs" else "Recent plays", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                     Box {
                         TextButton(onClick = { sortMenu = true }, modifier = Modifier.testTag("beat-sort-menu")) {
-                            Text("${metrics[sortBy]} ${if (ascending) "↑" else "↓"}")
+                            Text("${beatSortLabels[sortBy] ?: metrics[sortBy]} ${if (ascending) "↑" else "↓"}")
                         }
                         DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
-                            listOf("timestamp", "bpm", "stars", "accuracy", "pp").forEach { key ->
-                                DropdownMenuItem(text = { Text(metrics[key]!!) }, onClick = { sortBy = key; sortMenu = false }, modifier = Modifier.testTag("beat-sort-$key"))
+                            sortOptions.forEach { key ->
+                                DropdownMenuItem(
+                                    text = { Text(beatSortLabels[key]!!) },
+                                    onClick = {
+                                        if (sortBy != key) {
+                                            pendingScroll = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+                                            sortBy = key
+                                        }
+                                        sortMenu = false
+                                    },
+                                    modifier = Modifier.testTag("beat-sort-$key")
+                                )
                             }
                             HorizontalDivider()
-                            DropdownMenuItem(text = { Text(if (ascending) "Descending ↓" else "Ascending ↑") },
-                                onClick = { ascending = !ascending; sortMenu = false }, modifier = Modifier.testTag("beat-sort-direction"))
+                            DropdownMenuItem(
+                                text = { Text(if (ascending) "Descending ↓" else "Ascending ↑") },
+                                onClick = {
+                                    pendingScroll = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+                                    ascending = !ascending
+                                    sortMenu = false
+                                },
+                                modifier = Modifier.testTag("beat-sort-direction")
+                            )
                         }
                     }
                 }
@@ -184,6 +277,17 @@ fun BeatSaberScreen(state: BeatSaberState, onBack: () -> Unit, onConnect: (Strin
             if (songs == null) item { Text("Preparing scores…", modifier = Modifier.testTag("beat-preparing")) }
             if (songs != null && points.isEmpty()) item { Text("No songs match your search.") }
             items(ordered, key = { it.key }) { score ->
+                val age = formatRelativeAge(score.timestamp.takeIf { it > 0L }, ageNowSeconds)
+                val recentLines = if (!graphMode) formatRecentCardLines(score) else emptyList()
+                val subtitle = buildString {
+                    if (sortBy == "bpm") append("${fmt(score.metric("bpm"), 1)} BPM · ")
+                    if (sortBy == "duration") append("${score.metric("duration")?.let { "${fmt(it, 0)}s" } ?: "unavailable"} · ")
+                    if (sortBy == "nps") append("${score.metric("nps")?.let { "${fmt(it, 2)} NPS" } ?: "unavailable"} · ")
+                    append(score.difficulty)
+                    if (score.modifiers.isNotEmpty()) append(" · ${score.modifiers}")
+                    append(" · ")
+                    append(age)
+                }
                 Surface(onClick = { if (selectedKey != score.key) selectedKey = null; detailKey = score.key; onMap(score) }, shape = RoundedCornerShape(18.dp),
                     color = if (selectedKey == score.key) ChipsMint.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth().testTag("beat-score-${score.key}")) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -192,9 +296,10 @@ fun BeatSaberScreen(state: BeatSaberState, onBack: () -> Unit, onConnect: (Strin
                             Text("${fmt(score.accuracy)}%", color = ChipsMint, style = MaterialTheme.typography.titleMedium)
                             Text("${fmt(score.metric("stars"))} ★ · ${fmt(score.metric("pp"), 0)} PP", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Text(if (sortBy == "bpm") "${fmt(score.metric("bpm"), 1)} BPM · ${score.difficulty}"
-                            else score.difficulty + if (score.modifiers.isNotEmpty()) " · ${score.modifiers}" else "",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        recentLines.forEach { line ->
+                            Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             }
@@ -372,7 +477,7 @@ private fun ScoreDetails(score: BeatScore, state: BeatSaberState, onMap: (BeatSc
     fun open(url: String) { runCatching { uri.openUri(url) }.onFailure { linkError = true } }
     DashboardCard(score.song) {
         Text("${fmt(score.accuracy)}% · ${fmt(score.metric("pp"))} PP", style = MaterialTheme.typography.titleLarge)
-        Text("${score.difficulty} · ${score.mode} · ${date(score.timestamp)}")
+        Text("${score.difficulty} · ${score.mode} · ${if (score.timestamp > 0L) date(score.timestamp) else "unavailable"}")
         Text("Modifiers: ${score.modifiers.ifEmpty { "None" }}")
         Text("Stars · ${fmt(score.metric("stars"))} ★", modifier = Modifier.testTag("beat-detail-stars"))
         Text("Pass rating · ${fmt(score.metric("pass_rating"))}", modifier = Modifier.testTag("beat-detail-pass"))

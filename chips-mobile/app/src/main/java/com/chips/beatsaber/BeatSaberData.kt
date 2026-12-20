@@ -88,6 +88,13 @@ internal fun enrollmentKey(config: SyncCredentials.Config): String = MessageDige
     .digest((config.endpoint + "\n" + config.token).toByteArray()).joinToString("") { "%02x".format(it) }
 
 internal const val LOCAL_BEAT_CACHE = "local-beat-saber-v1"
+internal const val BEAT_REFRESH_COOLDOWN_SECONDS = 60L
+
+internal fun beatRefreshCooldownRemaining(fetchedAtSeconds: Long?, nowSeconds: Long): Long {
+    if (fetchedAtSeconds == null) return 0L
+    val elapsed = nowSeconds - fetchedAtSeconds
+    return if (elapsed in 0L until BEAT_REFRESH_COOLDOWN_SECONDS) BEAT_REFRESH_COOLDOWN_SECONDS - elapsed else 0L
+}
 
 class BeatSaberViewModel(
     application: android.app.Application,
