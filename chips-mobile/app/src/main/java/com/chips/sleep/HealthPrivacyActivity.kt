@@ -12,6 +12,6 @@ import androidx.compose.ui.unit.dp
 class HealthPrivacyActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme { Text("CHIPS reads sleep sessions and stages from Health Connect only when you choose to import. Imports stay in CHIPS on this phone and are not uploaded to the CHIPS server. You can remove the local copy in History → Sleep and revoke access in Health Connect settings. Gadgetbridge and Health Connect retain their own copies. Android backup may include app data according to your device's backup settings.", Modifier.padding(24.dp)) } }
+        setContent { MaterialTheme { Text("CHIPS reads sleep sessions and stages from Health Connect only when you choose to import. Session times (start, end and source only, never stages) sync to your own CHIPS server for the weekly summary; they are not shared with any cloud provider unless you turn that on in Settings → AI context. You can remove the local copy in History → Sleep and revoke access in Health Connect settings. Gadgetbridge and Health Connect retain their own copies. Android backup may include app data according to your device's backup settings.", Modifier.padding(24.dp)) } }
     }
 }

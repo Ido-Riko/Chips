@@ -56,6 +56,7 @@ class ActivitySyncWorker(context: Context, params: WorkerParameters) : Coroutine
             com.chips.practice.DrawingSyncWorker.schedule(context, retryNow)
             com.chips.pantry.PantrySyncWorker.schedule(context, retryNow)
             com.chips.heartrate.HrSyncWorker.schedule(context, retryNow)
+            com.chips.aicontext.AiContextSyncWorker.schedule(context, retryNow)
             val manager = WorkManager.getInstance(context)
             manager.enqueueUniqueWork("activity-sync", if (retryNow) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.APPEND_OR_REPLACE,
                 OneTimeWorkRequestBuilder<ActivitySyncWorker>().setConstraints(constraints)
@@ -71,6 +72,7 @@ class ActivitySyncWorker(context: Context, params: WorkerParameters) : Coroutine
             WorkManager.getInstance(context).cancelUniqueWork("pantry-periodic")
             WorkManager.getInstance(context).cancelUniqueWork("hr-sync")
             WorkManager.getInstance(context).cancelUniqueWork("hr-periodic")
+            com.chips.aicontext.AiContextSyncWorker.cancel(context)
             context.getSharedPreferences("sync_state", Context.MODE_PRIVATE).edit().remove("error").apply()
         }
     }
