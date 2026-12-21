@@ -32,7 +32,8 @@ fun SleepScreen() {
         busy = true
         try {
             val count = withContext(Dispatchers.IO) { SleepImport.run(context) }
-            load(); message = "Imported $count sleep sessions. Saved on this phone."
+            load(); com.chips.aicontext.AiContextSyncWorker.schedule(context)
+            message = "Imported $count sleep sessions. Saved on this phone."
         } catch(e: kotlinx.coroutines.CancellationException) { throw e }
         catch(e: Exception) { message = e.message ?: "Import failed. Saved history is unchanged; try again." }
         finally { busy = false }
@@ -44,7 +45,8 @@ fun SleepScreen() {
     if(confirmClear) AlertDialog(onDismissRequest = { confirmClear = false }, title = { Text("Remove saved sleep history?") },
         text = { Text("This removes CHIPS' local copy. Health Connect and Gadgetbridge retain their records; importing again restores accessible records.") },
         confirmButton = { TextButton(onClick = { confirmClear = false; scope.launch {
-            withContext(Dispatchers.IO) { SleepStore(context).use { it.clear() } }; load()
+            withContext(Dispatchers.IO) { SleepStore(context).use { it.clear() } }
+            com.chips.aicontext.AiContextSyncWorker.schedule(context); load()
         } }) { Text("Remove") } }, dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } })
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { DashboardCard("Sleep history") {

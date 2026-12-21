@@ -129,6 +129,10 @@ fun ChipsApp(
     }
     LaunchedEffect(destination) { if (destination == Destination.DASHBOARD) beatSaber.load() }
     LaunchedEffect(Unit) { ActivitySyncWorker.schedule(context) }
+    // A fresh BeatLeader import queues a score push to the owner's server.
+    LaunchedEffect(beatState.snapshot?.fetchedAt) {
+        if (beatState.snapshot != null) com.chips.aicontext.AiContextSyncWorker.schedule(context)
+    }
     com.chips.heartrate.HrStopPrompt()
     val onLog: (ActivityType) -> Unit = { type ->
         if (state.demoMode) dashboard.previewActivity(type)
@@ -274,6 +278,7 @@ private fun SettingsScreen(
         }
         AssistantSecurityCard()
         SyncSettingsCard()
+        AiContextSettingsCard()
         DashboardCard("Microphone") {
             Text(if (microphoneGranted) "Microphone access granted" else "Microphone access is off")
             Text("Needed only when speaking to CHIPS. You can use the dashboard without it.")
