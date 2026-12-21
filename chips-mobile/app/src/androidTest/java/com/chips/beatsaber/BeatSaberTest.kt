@@ -337,7 +337,8 @@ class BeatSaberTest {
         }
         awaitChart()
         // Recent-only sort option is hidden in Ranked mode.
-        compose.onNodeWithTag("beat-sort-menu").performScrollTo().performClick()
+        compose.onNodeWithTag("beat-saber-screen").performScrollToNode(hasTestTag("beat-sort-menu"))
+        compose.onNodeWithTag("beat-sort-menu").performClick()
         compose.onNodeWithTag("beat-sort-mistakes").assertDoesNotExist()
         compose.onNodeWithTag("beat-sort-title").assertExists()
         compose.onNodeWithTag("beat-sort-direction").performClick()
@@ -356,7 +357,8 @@ class BeatSaberTest {
         compose.onNodeWithTag("beat-score-101").assert(hasText("Cut 108.5/110.2 · Δ +0.45pp% +3.2 PP", substring = true))
 
         // Recent-only sort option appears in Recent mode.
-        compose.onNodeWithTag("beat-sort-menu").performScrollTo().performClick()
+        compose.onNodeWithTag("beat-saber-screen").performScrollToNode(hasTestTag("beat-sort-menu"))
+        compose.onNodeWithTag("beat-sort-menu").performClick()
         compose.onNodeWithTag("beat-sort-mistakes").assertExists()
     }
 
