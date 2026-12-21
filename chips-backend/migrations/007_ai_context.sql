@@ -1,4 +1,4 @@
--- Brief 3: AI context layer. Additive only; run once through the migrate
+-- Brief 3: AI context layer. Additive only, run once through the migrate
 -- command, never on startup. No existing table or data is changed.
 CREATE TABLE IF NOT EXISTS ai_owner_settings (
     owner_id VARCHAR(36) PRIMARY KEY,
