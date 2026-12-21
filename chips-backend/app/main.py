@@ -17,7 +17,7 @@ async def lifespan(app):
         await db.commit()
     yield
 
-from app.routers import voice, health, activities, beat_saber, drawings, pantry, heart_rate
+from app.routers import voice, health, activities, beat_saber, drawings, pantry, heart_rate, ai_context
 
 app = FastAPI(title="CHIPS Personal Server", lifespan=lifespan)
 app.add_middleware(UploadLimit)
@@ -29,6 +29,7 @@ app.include_router(pantry.router)
 app.include_router(heart_rate.router)
 app.include_router(voice.router)
 app.include_router(health.router)
+app.include_router(ai_context.router)
 
 @app.get("/")
 def read_root():
